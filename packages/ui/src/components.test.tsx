@@ -22,6 +22,28 @@ describe("Modal and ConfirmDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("takes focus when it opens, so Escape closes it with nothing focused inside", async () => {
+    const onClose = vi.fn();
+    render(
+      <Modal title="Settings" onClose={onClose}>
+        <p>body</p>
+      </Modal>,
+    );
+
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves focus on a field that took it when the modal opened", () => {
+    render(
+      <Modal title="Name" onClose={() => {}}>
+        <input aria-label="Name" autoFocus />
+      </Modal>,
+    );
+
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
+  });
+
   it("is medium width by default and wide when asked", () => {
     const { rerender } = render(
       <Modal title="Sized" onClose={() => {}}>

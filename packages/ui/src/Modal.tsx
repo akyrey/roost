@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 export type ModalSize = "medium" | "wide";
 
@@ -17,9 +17,17 @@ type Props = {
 };
 
 export function Modal({ title, children, onClose, footer, size = "medium" }: Props) {
+  const overlay = useRef<HTMLDivElement>(null);
+  // Escape is handled on the overlay, so focus must be inside it; keep a field's autoFocus.
+  useEffect(() => {
+    const element = overlay.current;
+    if (element && !element.contains(document.activeElement)) element.focus();
+  }, []);
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+      ref={overlay}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 outline-none"
       onKeyDown={(event) => {
         if (event.key === "Escape") onClose();
       }}
