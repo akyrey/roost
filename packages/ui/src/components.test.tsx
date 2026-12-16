@@ -60,6 +60,21 @@ describe("Modal and ConfirmDialog", () => {
     expect(screen.getByRole("dialog", { name: "Sized" })).toHaveClass("w-[56rem]");
   });
 
+  it("caps its height and scrolls only the body, keeping header and footer in view", () => {
+    render(
+      <Modal title="Tall" onClose={() => {}} footer={<button type="button">Save</button>}>
+        <p>body</p>
+      </Modal>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Tall" });
+    expect(dialog).toHaveClass("max-h-[85vh]", "flex", "flex-col");
+    const body = screen.getByText("body").parentElement;
+    expect(body).toHaveClass("min-h-0", "flex-1", "overflow-y-auto");
+    expect(dialog.querySelector("header")).toHaveClass("shrink-0");
+    expect(dialog.querySelector("footer")).toHaveClass("shrink-0");
+  });
+
   it("confirms or cancels", async () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();

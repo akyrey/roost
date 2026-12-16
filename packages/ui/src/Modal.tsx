@@ -36,14 +36,15 @@ export function Modal({ title, children, onClose, footer, size = "medium" }: Pro
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`${WIDTH_CLASS[size]} max-w-[90vw] rounded-lg border border-zinc-700 bg-zinc-900 shadow-xl`}
+        className={`${WIDTH_CLASS[size]} flex max-h-[85vh] max-w-[90vw] flex-col rounded-lg border border-zinc-700 bg-zinc-900 shadow-xl`}
       >
-        <header className="border-b border-zinc-800 px-4 py-3 text-sm font-semibold">
+        <header className="shrink-0 border-b border-zinc-800 px-4 py-3 text-sm font-semibold">
           {title}
         </header>
-        <div className="px-4 py-4">{children}</div>
+        {/* Capped at 85% of the window: a tall form scrolls here, header and footer stay. */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">{children}</div>
         {footer && (
-          <footer className="flex justify-end gap-2 border-t border-zinc-800 px-4 py-3">
+          <footer className="flex shrink-0 justify-end gap-2 border-t border-zinc-800 px-4 py-3">
             {footer}
           </footer>
         )}
