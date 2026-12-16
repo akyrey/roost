@@ -1,9 +1,14 @@
+import type { ContextMenuItem } from "@roost/ui";
+
 import type { FindQuery } from "./find";
 import type { GridLayout } from "./layout";
 import type { CellPos, SelectionRange } from "./selection";
 import type { SelectionSummary } from "./summary";
 import type { CellAdapter, GridColumnBase, GridEditing, SortKey } from "./types";
 import type { FindReport } from "./useFind";
+
+/** An item of the grid's context menus. */
+export type MenuItem = ContextMenuItem;
 
 /** Cell positions handed to the app (`onFocusCell`, `onActivate`, `onFollow`, `edit`) use source
  * column indexes, whatever the layout shows. */
@@ -30,6 +35,9 @@ export type DataGridProps<V, C extends GridColumnBase> = {
   /** The selection's count (and sum, average, minimum and maximum when every value is a
    * number, read through `cells.numeric`); `null` for one cell or none. */
   onSelectionSummary?: (summary: SelectionSummary | null) => void;
+  /** The app's items for a cell's context menu (source position), after the grid's own: Copy,
+   * Show this row as a list, Freeze through this column, Hide column. */
+  cellMenu?: (cell: CellPos) => MenuItem[];
   /** Inline editing (task 7.7); without it the grid is read-only. */
   edit?: GridEditing<V>;
   /** Sets the find bar's query from outside; the bar opens with it whenever it changes. ⌘F

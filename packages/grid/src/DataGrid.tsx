@@ -14,7 +14,7 @@ import {
 
 import { Cell } from "./Cell";
 import { CellEditor } from "./CellEditor";
-import { headerItems } from "./columnMenu";
+import { columnItems, headerItems } from "./columnMenu";
 import { toTsv } from "./copy";
 import { FindBar } from "./FindBar";
 import type { DataGridProps } from "./gridProps";
@@ -26,6 +26,7 @@ import { rowState } from "./rowState";
 import {
   type CellPos,
   type GridSelection,
+  type Range,
   isSelected,
   navigate,
   rangeOf,
@@ -47,6 +48,8 @@ import { columnWidth } from "./widths";
 export type { DataGridProps } from "./gridProps";
 
 const OVERSCAN_ROWS = 12;
+/** Where a menu opened from the keyboard sits, inside the grid's top-left corner. */
+const MENU_KEY_OFFSET = 24;
 
 type Menu = { x: number; y: number; label: string; items: ContextMenuItem[] };
 
@@ -169,17 +172,59 @@ export function DataGrid<V, C extends GridColumnBase>(props: DataGridProps<V, C>
     },
   });
 
-  const copySelection = () => {
-    if (!range) return;
-    const picked = sourceRange(range, display);
+  const copyBlock = (block: Range) => {
+    const picked = sourceRange(block, display);
     if (transposed) {
-      const row = rows[range.top] ?? [];
+      const row = rows[block.top] ?? [];
       const text = transposedTsv(row, names, picked.columns, cells.copyText);
       void copyWithToast(text, plural(picked.columns.length, "field"));
       return;
     }
-    const count = range.bottom - range.top + 1;
+    const count = block.bottom - block.top + 1;
     void copyWithToast(toTsv(rows, picked, cells.copyText), plural(count, "row"));
+  };
+
+  /** Opens a cell's menu: the cell is selected unless it is in the selection already. */
+  const openCellMenu = (pos: CellPos, at: { x: number; y: number }) => {
+    const inside = isSelected(range, pos.row, pos.col);
+    const block =
+      inside && range ? range : { top: pos.row, bottom: pos.row, left: pos.col, right: pos.col };
+    if (!inside) setSelection({ anchor: pos, focus: pos });
+    const source = toSource(pos);
+    const name = names[source.col] ?? "";
+    const own = [
+      {
+        label: "Copy",
+        onSelect: () => {
+          copyBlock(block);
+        },
+      },
+      transposed
+        ? {
+            label: "Back to the grid",
+            onSelect: () => {
+              setTransposed(false);
+            },
+          }
+        : {
+            label: "Show this row as a list",
+            onSelect: () => {
+              setTransposed(true);
+            },
+          },
+      ...(transposed ? [] : columnItems({ name, names, layout, update: updateLayout })),
+    ];
+    const items = [...own, ...(props.cellMenu?.(source) ?? [])];
+    setMenu({ ...at, label: "Cell actions", items });
+  };
+
+  /** The context menu key, or ⇧F10, opens the focused cell's menu at the grid's corner. */
+  const onMenuKey = (event: KeyboardEvent<HTMLDivElement>): boolean => {
+    const menuKey = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
+    if (!menuKey || !focus) return false;
+    const box = event.currentTarget.getBoundingClientRect();
+    openCellMenu(focus, { x: box.left + MENU_KEY_OFFSET, y: box.top + MENU_KEY_OFFSET });
+    return true;
   };
 
   /** Keys both views share; returns whether the key was handled. */
@@ -189,9 +234,10 @@ export function DataGrid<V, C extends GridColumnBase>(props: DataGridProps<V, C>
       return true;
     }
     if (pressed(event, "grid-copy") && range) {
-      copySelection();
+      copyBlock(range);
       return true;
     }
+    if (onMenuKey(event)) return true;
     if (event.key === "Enter" && focus) {
       onActivate?.(toSource(focus));
       return true;
@@ -344,6 +390,9 @@ export function DataGrid<V, C extends GridColumnBase>(props: DataGridProps<V, C>
         onActivate={() => {
           if (!editor.start(pos)) onActivate?.(toSource(pos));
         }}
+        onMenu={(at) => {
+          openCellMenu(pos, at);
+        }}
         onFollow={
           onFollow && column.references
             ? () => {
@@ -377,6 +426,9 @@ export function DataGrid<V, C extends GridColumnBase>(props: DataGridProps<V, C>
           }}
           onActivate={(col) => {
             onActivate?.(toSource({ row: shownRow, col }));
+          }}
+          onMenu={(col, at) => {
+            openCellMenu({ row: shownRow, col }, at);
           }}
           onRow={(row) => {
             const pos = { row, col: focus?.col ?? 0 };

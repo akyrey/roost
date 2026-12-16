@@ -21,6 +21,7 @@ type CellProps<V, C extends GridColumnBase> = {
   onPointerEnter: () => void;
   onPointerUp: () => void;
   onActivate: () => void;
+  onMenu: (at: { x: number; y: number }) => void;
   onFollow: (() => void) | undefined;
 };
 
@@ -49,6 +50,10 @@ export function Cell<V, C extends GridColumnBase>(props: CellProps<V, C>) {
       onPointerEnter={props.onPointerEnter}
       onPointerUp={props.onPointerUp}
       onDoubleClick={props.onActivate}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        props.onMenu({ x: e.clientX, y: e.clientY });
+      }}
     >
       <span className={`truncate ${KIND_CLASS[shown.kind]}`}>{shown.text}</span>
       {onFollow && shown.kind !== "null" && (

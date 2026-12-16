@@ -2,6 +2,7 @@
 // resizing, copy and optional inline editing, generic over the app's values and columns.
 export { ColumnPicker } from "./ColumnPicker";
 export { DataGrid, type DataGridProps } from "./DataGrid";
+export type { MenuItem } from "./gridProps";
 export { toTsv } from "./copy";
 export { type FindQuery, type FindResult, findMatches } from "./find";
 export type { FindReport } from "./useFind";

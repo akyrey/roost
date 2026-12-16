@@ -23,6 +23,7 @@ type Props<V, C extends GridColumnBase> = {
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   onPick: (col: number, extend: boolean) => void;
   onActivate: (col: number) => void;
+  onMenu: (col: number, at: { x: number; y: number }) => void;
   onRow: (row: number) => void;
   onBack: () => void;
 };
@@ -30,7 +31,7 @@ type Props<V, C extends GridColumnBase> = {
 /** One row as a list of names and values (task 11.6). */
 export function TransposedView<V, C extends GridColumnBase>(props: Props<V, C>) {
   const { listRef, columns, row, rowIndex, rowCount, rowOffset, display, cells, range } = props;
-  const { matchAt, onKeyDown, onPick, onActivate, onRow, onBack, focusCol } = props;
+  const { matchAt, onKeyDown, onPick, onActivate, onMenu, onRow, onBack, focusCol } = props;
   const number = rowOffset + rowIndex + 1;
   return (
     <div className="flex h-full flex-col font-mono text-xs">
@@ -60,11 +61,7 @@ export function TransposedView<V, C extends GridColumnBase>(props: Props<V, C>) 
         >
           →
         </button>
-        <button
-          type="button"
-          className="ml-auto text-sky-300 hover:text-sky-100"
-          onClick={onBack}
-        >
+        <button type="button" className="ml-auto text-sky-300 hover:text-sky-100" onClick={onBack}>
           Back to the grid
         </button>
       </div>
@@ -105,6 +102,10 @@ export function TransposedView<V, C extends GridColumnBase>(props: Props<V, C>) 
                 }}
                 onDoubleClick={() => {
                   onActivate(col);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onMenu(col, { x: e.clientX, y: e.clientY });
                 }}
               >
                 <span className={`break-all ${KIND_CLASS[shown.kind]}`}>{shown.text}</span>
