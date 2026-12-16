@@ -11,5 +11,6 @@ export const testCells: CellAdapter<TestValue, TestColumn> = {
       : { kind: "text", text: value, cut: false, alignRight: /^\d+$/.test(value) },
   widthText: (value) => value ?? "",
   copyText: (value) => value,
+  numeric: (value) => (value !== null && /^\d+$/.test(value) ? value : null),
   header: (column) => ({ detail: column.kind, badges: [] }),
 };

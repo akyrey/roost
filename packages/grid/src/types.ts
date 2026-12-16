@@ -31,6 +31,9 @@ export type CellAdapter<V, C extends GridColumnBase> = {
   widthText: (value: V) => string;
   /** The value as copied; `null` for no value (an empty field). */
   copyText: (value: V) => string | null;
+  /** The value as a decimal string when it is a number, for the selection summary; adapters
+   * without it get count-only summaries. Whole numbers (`-12`) are added exactly. */
+  numeric?: (value: V) => string | null;
   /** The header tooltip's second line and the badges before the name. */
   header: (column: C) => { detail: string; badges: readonly HeaderBadge[] };
 };

@@ -20,6 +20,7 @@ import { HeaderCell } from "./HeaderCell";
 import { pressed } from "./keys";
 import { type GridLayout, moveColumn, setWidth } from "./layout";
 import { ROW_CLASS, rowState } from "./rowState";
+import { type SelectionSummary, summarize } from "./summary";
 import {
   type CellPos,
   type GridSelection,
@@ -59,6 +60,9 @@ export type DataGridProps<V, C extends GridColumnBase> = {
   resetKey?: unknown;
   /** The selected cells changed: rows, and source columns in display order. */
   onSelectionChange?: (selection: SelectionRange | null) => void;
+  /** The selection's count (and sum, average, minimum and maximum when every value is a
+   * number, read through `cells.numeric`); `null` for one cell or none. */
+  onSelectionSummary?: (summary: SelectionSummary | null) => void;
   /** Inline editing (task 7.7); without it the grid is read-only. */
   edit?: GridEditing<V>;
   /** Column widths, order, hidden and frozen columns. Without it the grid keeps its own. */
@@ -86,6 +90,7 @@ export function DataGrid<V, C extends GridColumnBase>({
   onFollow,
   resetKey,
   onSelectionChange,
+  onSelectionSummary,
   edit,
   layout: controlledLayout,
   onLayoutChange,
@@ -147,6 +152,13 @@ export function DataGrid<V, C extends GridColumnBase>({
     // Only the range matters, not the callback identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range?.top, range?.bottom, range?.left, range?.right, displayKey]);
+  // Also after an edit changes a selected value.
+  useEffect(() => {
+    if (!onSelectionSummary) return;
+    onSelectionSummary(summarize(rows, range ? sourceRange(range, display) : null, cells));
+    // Only the range and the values matter, not the callback identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range?.top, range?.bottom, range?.left, range?.right, displayKey, rows, cells]);
   const focus = selection?.focus ?? null;
   useEffect(() => {
     onFocusCell?.(focus ? toSource(focus) : null);

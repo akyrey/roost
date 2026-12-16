@@ -33,6 +33,14 @@ export {
   selectRow,
   sourceRange,
 } from "./selection";
+export {
+  MAX_SUMMARY_CELLS,
+  type SelectionSummary,
+  type SummaryCells,
+  type SummaryNumbers,
+  describeSummary,
+  summarize,
+} from "./summary";
 export type {
   CellAdapter,
   CellKind,
