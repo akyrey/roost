@@ -16,6 +16,8 @@ import { Cell } from "./Cell";
 import { CellEditor, type Editing } from "./CellEditor";
 import { headerItems } from "./columnMenu";
 import { toTsv } from "./copy";
+import type { FindQuery } from "./find";
+import { FindBar } from "./FindBar";
 import { HeaderCell } from "./HeaderCell";
 import { pressed } from "./keys";
 import { type GridLayout, moveColumn, setWidth } from "./layout";
@@ -35,6 +37,7 @@ import {
 } from "./selection";
 import type { CellAdapter, GridColumnBase, GridEditing, SortKey } from "./types";
 import { ROW_NUMBER_WIDTH, type Slot, useColumnGeometry } from "./useColumnGeometry";
+import { type FindReport, useFind } from "./useFind";
 import { useLayout } from "./useLayout";
 import { columnWidth } from "./widths";
 
@@ -65,6 +68,11 @@ export type DataGridProps<V, C extends GridColumnBase> = {
   onSelectionSummary?: (summary: SelectionSummary | null) => void;
   /** Inline editing (task 7.7); without it the grid is read-only. */
   edit?: GridEditing<V>;
+  /** Sets the find bar's query from outside; the bar opens with it whenever it changes. ⌘F
+   * opens the bar while the grid has focus. */
+  find?: FindQuery;
+  /** The find bar's match count, the current match's index and a regex error. */
+  onFindResult?: (result: FindReport) => void;
   /** Column widths, order, hidden and frozen columns. Without it the grid keeps its own. */
   layout?: GridLayout;
   /** Every layout change (resize, move, hide, freeze), controlled or not. */
@@ -94,6 +102,8 @@ export function DataGrid<V, C extends GridColumnBase>({
   edit,
   layout: controlledLayout,
   onLayoutChange,
+  find,
+  onFindResult,
 }: DataGridProps<V, C>) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<GridSelection>(null);
@@ -179,6 +189,17 @@ export function DataGrid<V, C extends GridColumnBase>({
       geometry.scrollToColumn(next.focus.col);
     }
   };
+
+  const finder = useFind({
+    rows,
+    display,
+    copyText: cells.copyText,
+    outside: find,
+    onFindResult,
+    goTo: (pos) => {
+      move({ anchor: pos, focus: pos });
+    },
+  });
 
   /** Starts editing a cell the way its type is edited; returns whether anything happened. */
   const startEdit = (cell: CellPos, typed?: string): boolean => {
@@ -277,6 +298,11 @@ export function DataGrid<V, C extends GridColumnBase>({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (editing) return;
     const mod = isMac() ? event.metaKey : event.ctrlKey;
+    if (pressed(event, "grid-find")) {
+      event.preventDefault();
+      finder.show();
+      return;
+    }
     if (onEditKeys(event, mod)) {
       event.preventDefault();
       return;
@@ -393,6 +419,7 @@ export function DataGrid<V, C extends GridColumnBase>({
         width={slot.width}
         selected={isSelected(range, pos.row, pos.col)}
         focused={focus?.row === pos.row && focus.col === pos.col}
+        match={finder.matchAt(pos)}
         onPointerDown={(extend) => {
           dragging.current = true;
           setSelection((current) => select(pos, extend, current));
@@ -419,91 +446,102 @@ export function DataGrid<V, C extends GridColumnBase>({
 
   const { totalWidth, stickyWidth, frozenSlots, scrolledSlots } = geometry;
   return (
-    <div
-      ref={scrollRef}
-      role="grid"
-      aria-rowcount={rows.length + 1}
-      aria-colcount={display.length + 1}
-      aria-multiselectable="true"
-      tabIndex={0}
-      onKeyDown={onKeyDown}
-      className="relative h-full overflow-auto font-mono text-xs outline-none focus-visible:ring-1 focus-visible:ring-sky-600"
-    >
+    <div className="relative h-full">
       <div
-        style={{
-          width: totalWidth,
-          height: rowVirtualizer.getTotalSize() + ROW_HEIGHT,
-          position: "relative",
-        }}
+        ref={scrollRef}
+        role="grid"
+        aria-rowcount={rows.length + 1}
+        aria-colcount={display.length + 1}
+        aria-multiselectable="true"
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+        className="relative h-full overflow-auto font-mono text-xs outline-none focus-visible:ring-1 focus-visible:ring-sky-600"
       >
         <div
-          role="row"
-          aria-rowindex={1}
-          className="sticky top-0 z-20 border-b border-zinc-700 bg-zinc-800"
-          style={{ width: totalWidth, height: ROW_HEIGHT }}
+          style={{
+            width: totalWidth,
+            height: rowVirtualizer.getTotalSize() + ROW_HEIGHT,
+            position: "relative",
+          }}
         >
           <div
-            data-frozen-group=""
-            className="left-0 z-30 flex h-full bg-zinc-800"
-            style={{ position: "sticky", width: stickyWidth }}
+            role="row"
+            aria-rowindex={1}
+            className="sticky top-0 z-20 border-b border-zinc-700 bg-zinc-800"
+            style={{ width: totalWidth, height: ROW_HEIGHT }}
           >
             <div
-              role="columnheader"
-              aria-colindex={1}
-              className="h-full shrink-0 px-2 py-1 text-right text-zinc-500"
-              style={{ width: ROW_NUMBER_WIDTH }}
-              onClick={() => {
-                setSelection(selectAll(bounds));
-              }}
-            >
-              #
-            </div>
-            {frozenSlots.map(header)}
-          </div>
-          {scrolledSlots.map(header)}
-        </div>
-        {rowVirtualizer.getVirtualItems().map((rowItem) => {
-          const row = rows[rowItem.index] ?? [];
-          const state = rowState(edit?.mark(rowItem.index));
-          return (
-            <div
-              key={rowItem.key}
-              role="row"
-              aria-rowindex={rowItem.index + 2}
-              data-state={state}
-              className={`absolute left-0 border-b border-zinc-800/80 ${ROW_CLASS[state]}`}
-              style={{ top: ROW_HEIGHT + rowItem.start, height: ROW_HEIGHT, width: totalWidth }}
+              data-frozen-group=""
+              className="left-0 z-30 flex h-full bg-zinc-800"
+              style={{ position: "sticky", width: stickyWidth }}
             >
               <div
-                data-frozen-group=""
-                className="left-0 z-10 flex h-full bg-zinc-900"
-                style={{ position: "sticky", width: stickyWidth }}
+                role="columnheader"
+                aria-colindex={1}
+                className="h-full shrink-0 px-2 py-1 text-right text-zinc-500"
+                style={{ width: ROW_NUMBER_WIDTH }}
+                onClick={() => {
+                  setSelection(selectAll(bounds));
+                }}
+              >
+                #
+              </div>
+              {frozenSlots.map(header)}
+            </div>
+            {scrolledSlots.map(header)}
+          </div>
+          {rowVirtualizer.getVirtualItems().map((rowItem) => {
+            const row = rows[rowItem.index] ?? [];
+            const state = rowState(edit?.mark(rowItem.index));
+            return (
+              <div
+                key={rowItem.key}
+                role="row"
+                aria-rowindex={rowItem.index + 2}
+                data-state={state}
+                className={`absolute left-0 border-b border-zinc-800/80 ${ROW_CLASS[state]}`}
+                style={{ top: ROW_HEIGHT + rowItem.start, height: ROW_HEIGHT, width: totalWidth }}
               >
                 <div
-                  role="rowheader"
-                  aria-colindex={1}
-                  className="h-full shrink-0 cursor-default px-2 py-1 text-right text-zinc-600"
-                  style={{ width: ROW_NUMBER_WIDTH }}
-                  onPointerDown={(e) => {
-                    setSelection(selectRow(rowItem.index, display.length, e.shiftKey, selection));
-                  }}
+                  data-frozen-group=""
+                  className="left-0 z-10 flex h-full bg-zinc-900"
+                  style={{ position: "sticky", width: stickyWidth }}
                 >
-                  {rowOffset + rowItem.index + 1}
+                  <div
+                    role="rowheader"
+                    aria-colindex={1}
+                    className="h-full shrink-0 cursor-default px-2 py-1 text-right text-zinc-600"
+                    style={{ width: ROW_NUMBER_WIDTH }}
+                    onPointerDown={(e) => {
+                      setSelection(selectRow(rowItem.index, display.length, e.shiftKey, selection));
+                    }}
+                  >
+                    {rowOffset + rowItem.index + 1}
+                  </div>
+                  {frozenSlots.map((slot) => cell(slot, rowItem.index, row))}
                 </div>
-                {frozenSlots.map((slot) => cell(slot, rowItem.index, row))}
+                {scrolledSlots.map((slot) => cell(slot, rowItem.index, row))}
               </div>
-              {scrolledSlots.map((slot) => cell(slot, rowItem.index, row))}
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
+        {menu && (
+          <ContextMenu
+            label={menu.label}
+            x={menu.x}
+            y={menu.y}
+            items={menu.items}
+            onClose={closeMenu}
+          />
+        )}
       </div>
-      {menu && (
-        <ContextMenu
-          label={menu.label}
-          x={menu.x}
-          y={menu.y}
-          items={menu.items}
-          onClose={closeMenu}
+      {finder.open && (
+        <FindBar
+          find={finder}
+          onClose={() => {
+            finder.close();
+            scrollRef.current?.focus();
+          }}
         />
       )}
     </div>

@@ -3,6 +3,8 @@
 export { ColumnPicker } from "./ColumnPicker";
 export { DataGrid, type DataGridProps } from "./DataGrid";
 export { toTsv } from "./copy";
+export { type FindQuery, type FindResult, findMatches } from "./find";
+export type { FindReport } from "./useFind";
 export { GRID_KEYS, type GridShortcutId } from "./keys";
 export {
   EMPTY_LAYOUT,

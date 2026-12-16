@@ -15,6 +15,8 @@ type CellProps<V, C extends GridColumnBase> = {
   width: number;
   selected: boolean;
   focused: boolean;
+  /** A find match, or the current one. */
+  match: "current" | "match" | undefined;
   onPointerDown: (extend: boolean) => void;
   onPointerEnter: () => void;
   onPointerUp: () => void;
@@ -22,9 +24,14 @@ type CellProps<V, C extends GridColumnBase> = {
   onFollow: (() => void) | undefined;
 };
 
+const MATCH_CLASS = {
+  current: "bg-amber-600/60",
+  match: "bg-amber-900/50",
+} as const;
+
 export function Cell<V, C extends GridColumnBase>(props: CellProps<V, C>) {
   const { value, cells, column, colIndex, left, width, selected, focused, onFollow } = props;
-  const { edited, original } = props;
+  const { edited, original, match } = props;
   const shown = cells.present(value, column);
   const at = place(left, width);
   const title =
@@ -37,8 +44,9 @@ export function Cell<V, C extends GridColumnBase>(props: CellProps<V, C>) {
       aria-colindex={colIndex + 2}
       aria-selected={selected}
       data-edited={edited || undefined}
+      data-match={match}
       title={title}
-      className={`${at.className} flex h-full items-center gap-1 px-2 ${shown.alignRight ? "justify-end" : ""} ${edited ? "bg-amber-900/40" : ""} ${selected ? "bg-sky-900/50" : ""} ${focused ? "outline outline-1 -outline-offset-1 outline-sky-500" : ""}`}
+      className={`${at.className} flex h-full items-center gap-1 px-2 ${shown.alignRight ? "justify-end" : ""} ${edited ? "bg-amber-900/40" : ""} ${selected ? "bg-sky-900/50" : ""} ${match ? MATCH_CLASS[match] : ""} ${focused ? "outline outline-1 -outline-offset-1 outline-sky-500" : ""}`}
       style={at.style}
       onPointerDown={(e) => {
         if (e.button === 0) props.onPointerDown(e.shiftKey);

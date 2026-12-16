@@ -7,7 +7,8 @@ export type GridShortcutId =
   | "grid-edit"
   | "grid-set-null"
   | "grid-delete-rows"
-  | "grid-clear-selection";
+  | "grid-clear-selection"
+  | "grid-find";
 
 /** The grid's keys; an app lists them in its shortcuts dialog with its own descriptions. */
 export const GRID_KEYS: Readonly<Record<GridShortcutId, readonly string[]>> = {
@@ -17,6 +18,7 @@ export const GRID_KEYS: Readonly<Record<GridShortcutId, readonly string[]>> = {
   "grid-set-null": ["Mod-Shift-Backspace"],
   "grid-delete-rows": ["Mod-Backspace"],
   "grid-clear-selection": ["Escape"],
+  "grid-find": ["Mod-f"],
 };
 
 /** Whether `event` is one of the keys for `id`. */
