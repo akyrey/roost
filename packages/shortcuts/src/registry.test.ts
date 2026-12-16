@@ -85,3 +85,41 @@ describe("matchesBinding", () => {
     expect(matchesBinding(keys("!", { shift: true }, "Digit1"), "Shift-1", true)).toBe(true);
   });
 });
+
+describe("the minus key", () => {
+  it("is written Mod-- (CodeMirror's notation) or Mod-Minus", () => {
+    expect(matchesBinding(keys("-", { meta: true }, "Minus"), "Mod--", true)).toBe(true);
+    expect(matchesBinding(keys("-", { meta: true }, "Minus"), "Mod-Minus", true)).toBe(true);
+    expect(matchesBinding(keys("-", { ctrl: true }, "Minus"), "Mod--", false)).toBe(true);
+    expect(matchesBinding(keys("=", { meta: true }, "Equal"), "Mod--", true)).toBe(false);
+    expect(matchesBinding(keys("-", {}, "Minus"), "-", true)).toBe(true);
+  });
+
+  it("matches by the physical key when shift or option changes the character", () => {
+    expect(
+      matchesBinding(keys("_", { meta: true, shift: true }, "Minus"), "Mod-Shift--", true),
+    ).toBe(true);
+    expect(
+      matchesBinding(keys("–", { meta: true, alt: true }, "Minus"), "Mod-Alt-Minus", true),
+    ).toBe(true);
+    expect(
+      matchesBinding(keys("+", { meta: true, shift: true }, "Equal"), "Mod-Shift-=", true),
+    ).toBe(true);
+  });
+
+  it("is shown as a minus sign", () => {
+    expect(formatBinding("Mod--", true)).toBe("⌘−");
+    expect(formatBinding("Mod-Minus", false)).toBe("Ctrl+−");
+    expect(formatBinding("Mod-Shift--", true)).toBe("⌘⇧−");
+  });
+
+  it("works in a registry", () => {
+    const zoom = createShortcutRegistry(
+      [{ id: "zoom-out", group: "View", description: "Zoom out", keys: ["Mod--"] }] as const,
+      ["zoom-out"],
+    );
+
+    expect(zoom.matchShortcut(keys("-", { meta: true }, "Minus"), true)).toBe("zoom-out");
+    expect(zoom.shortcutLabel("zoom-out", true)).toBe("⌘−");
+  });
+});

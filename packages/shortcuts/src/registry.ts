@@ -1,6 +1,6 @@
 /** Keyboard shortcuts: an app declares its own and gets lookup, labels and matching. Keys use
- * CodeMirror's notation (`Mod` is ⌘ on macOS and Ctrl elsewhere), so an editor can bind the same
- * strings the app shows. */
+ * CodeMirror's notation (`Mod` is ⌘ on macOS and Ctrl elsewhere, `Mod--` is ⌘−), so an editor can
+ * bind the same strings the app shows. `Minus` also names the minus key. */
 
 export type Shortcut<Id extends string = string, Group extends string = string> = {
   id: Id;
@@ -37,6 +37,7 @@ const SYMBOLS: Record<string, { mac: string; other: string }> = {
 };
 
 const KEY_NAMES: Record<string, string> = {
+  "-": "−",
   ArrowRight: "→",
   ArrowLeft: "←",
   Enter: "↩",
@@ -44,11 +45,20 @@ const KEY_NAMES: Record<string, string> = {
   Escape: "Esc",
 };
 
+/** Other names for keys a binding cannot easily spell. */
+const KEY_ALIASES: Record<string, string> = { Minus: "-" };
+
+/** A binding's modifiers and key. Split like CodeMirror: a `-` that ends the binding is the key,
+ * so `Mod--` is ⌘− (also written `Mod-Minus`). */
+function parse(binding: string): { modifiers: string[]; key: string } {
+  const parts = binding.split(/-(?!$)/);
+  const last = parts.pop() ?? "";
+  return { modifiers: parts, key: KEY_ALIASES[last] ?? last };
+}
+
 /** One binding as shown, e.g. `Mod-Shift-Enter` → `⌘⇧↩`. */
 export function formatBinding(binding: string, mac: boolean): string {
-  const parts = binding.split("-");
-  const key = parts.pop() ?? "";
-  // "Mod-Shift--" would bind "-"; no shortcut uses it.
+  const { modifiers: parts, key } = parse(binding);
   const modifiers = parts.map((m) => SYMBOLS[m]?.[mac ? "mac" : "other"] ?? `${m}+`).join("");
   const name = KEY_NAMES[key] ?? (key.length === 1 ? key.toUpperCase() : key);
   return `${modifiers}${name}`;
@@ -58,14 +68,19 @@ export function formatBinding(binding: string, mac: boolean): string {
 function codeOf(key: string): string | null {
   if (/^[a-z]$/i.test(key)) return `Key${key.toUpperCase()}`;
   if (/^[0-9]$/.test(key)) return `Digit${key}`;
-  const punctuation: Record<string, string> = { "/": "Slash", ",": "Comma", ".": "Period" };
+  const punctuation: Record<string, string> = {
+    "/": "Slash",
+    ",": "Comma",
+    ".": "Period",
+    "-": "Minus",
+    "=": "Equal",
+  };
   return punctuation[key] ?? null;
 }
 
 export function matchesBinding(event: KeyChord, binding: string, mac = isMac()): boolean {
-  const parts = binding.split("-");
-  const key = parts.pop() ?? "";
-  const mods = new Set(parts);
+  const { modifiers, key } = parse(binding);
+  const mods = new Set(modifiers);
   const wantMeta = mac && mods.has("Mod");
   const wantCtrl = mods.has("Ctrl") || (!mac && mods.has("Mod"));
   if (event.metaKey !== wantMeta || event.ctrlKey !== wantCtrl) return false;
