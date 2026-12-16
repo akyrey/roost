@@ -1,9 +1,14 @@
 import { isolateHistory } from "@codemirror/commands";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
 
+import { type CursorInfo, cursorInfo } from "./cursor";
 import { type CodeLanguage, type LanguageSet, languageFor, useEditorAppearance } from "./settings";
+import { loadVim, onVimSave } from "./vim";
+
+/** The editor's keys: CodeMirror's standard ones, or Vim's (loaded on first use). */
+export type EditorKeymap = "standard" | "vim";
 
 type Props = {
   initialText: string;
@@ -17,6 +22,12 @@ type Props = {
   onChange: (text: string) => void;
   /** The app's languages beyond the built-in ones. */
   languages?: LanguageSet;
+  /** `vim` loads Vim mode, with a mode line under the text. Defaults to `standard`. */
+  keymap?: EditorKeymap;
+  /** Vim's `:w`. */
+  onSave?: () => void;
+  /** The cursor while the editor has focus; `null` when it loses focus. */
+  onCursorChange?: (cursor: CursorInfo | null) => void;
 };
 
 const invalidAttribute = (invalid: boolean) =>
@@ -33,6 +44,9 @@ export function CodeEditor({
   invalid,
   onChange,
   languages,
+  keymap = "standard",
+  onSave,
+  onCursorChange,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -41,12 +55,19 @@ export function CodeEditor({
   // Kept across rebuilds (a wrap or theme change) so the edit is never lost.
   const text = useRef(initialText);
   const changed = useRef(onChange);
+  const saved = useRef(onSave);
+  const cursorMoved = useRef(onCursorChange);
+  // The keys in use, kept across rebuilds; Vim's arrive once loaded.
+  const keys = useRef(new Compartment());
+  const keysNow = useRef<Extension>([]);
   const invalidNow = useRef(invalid);
   const validity = useRef(new Compartment());
 
   useEffect(() => {
     changed.current = onChange;
-  }, [onChange]);
+    saved.current = onSave;
+    cursorMoved.current = onCursorChange;
+  }, [onChange, onSave, onCursorChange]);
 
   useEffect(() => {
     if (!host.current) return;
@@ -55,6 +76,8 @@ export function CodeEditor({
       state: EditorState.create({
         doc: text.current,
         extensions: [
+          // Vim goes before every other keymap (spike 11.2).
+          keys.current.of(keysNow.current),
           basicSetup,
           appearance,
           languageExtension(),
@@ -62,14 +85,25 @@ export function CodeEditor({
           EditorView.contentAttributes.of({ "aria-label": label }),
           validity.current.of(invalidAttribute(invalidNow.current)),
           EditorView.updateListener.of((update) => {
-            if (!update.docChanged) return;
-            text.current = update.state.doc.toString();
-            changed.current(text.current);
+            if (update.docChanged) {
+              text.current = update.state.doc.toString();
+              changed.current(text.current);
+            }
+            if (update.view.hasFocus) {
+              if (update.selectionSet || update.docChanged || update.focusChanged) {
+                cursorMoved.current?.(cursorInfo(update.state));
+              }
+            } else if (update.focusChanged) {
+              cursorMoved.current?.(null);
+            }
           }),
         ],
       }),
     });
     view.current = created;
+    onVimSave(created, () => {
+      saved.current?.();
+    });
     created.focus();
     return () => {
       view.current = null;
@@ -87,6 +121,28 @@ export function CodeEditor({
       annotations: isolateHistory.of("full"),
     });
   }, [outside]);
+
+  useEffect(() => {
+    if (keymap !== "vim") {
+      keysNow.current = [];
+      view.current?.dispatch({ effects: keys.current.reconfigure([]) });
+      return;
+    }
+    let stale = false;
+    loadVim().then(
+      (extension) => {
+        if (stale) return;
+        keysNow.current = extension;
+        view.current?.dispatch({ effects: keys.current.reconfigure(extension) });
+      },
+      () => {
+        // Without the Vim bundle the editor keeps its standard keys.
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [keymap]);
 
   // Reconfigured in place: rebuilding the editor would lose the cursor.
   useEffect(() => {
