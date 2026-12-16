@@ -1,3 +1,4 @@
+import { place } from "./place";
 import { KIND_CLASS } from "./present";
 import type { CellAdapter, GridColumnBase } from "./types";
 
@@ -9,7 +10,8 @@ type CellProps<V, C extends GridColumnBase> = {
   original: V | undefined;
   column: C;
   colIndex: number;
-  left: number;
+  /** `null` for a frozen cell. */
+  left: number | null;
   width: number;
   selected: boolean;
   focused: boolean;
@@ -24,6 +26,7 @@ export function Cell<V, C extends GridColumnBase>(props: CellProps<V, C>) {
   const { value, cells, column, colIndex, left, width, selected, focused, onFollow } = props;
   const { edited, original } = props;
   const shown = cells.present(value, column);
+  const at = place(left, width);
   const title =
     edited && original
       ? `${shown.text}\nOriginal: ${cells.present(original, column).text}`
@@ -35,8 +38,8 @@ export function Cell<V, C extends GridColumnBase>(props: CellProps<V, C>) {
       aria-selected={selected}
       data-edited={edited || undefined}
       title={title}
-      className={`absolute top-0 flex h-full items-center gap-1 px-2 ${shown.alignRight ? "justify-end" : ""} ${edited ? "bg-amber-900/40" : ""} ${selected ? "bg-sky-900/50" : ""} ${focused ? "outline outline-1 -outline-offset-1 outline-sky-500" : ""}`}
-      style={{ left, width }}
+      className={`${at.className} flex h-full items-center gap-1 px-2 ${shown.alignRight ? "justify-end" : ""} ${edited ? "bg-amber-900/40" : ""} ${selected ? "bg-sky-900/50" : ""} ${focused ? "outline outline-1 -outline-offset-1 outline-sky-500" : ""}`}
+      style={at.style}
       onPointerDown={(e) => {
         if (e.button === 0) props.onPointerDown(e.shiftKey);
       }}

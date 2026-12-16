@@ -1,20 +1,37 @@
 // @roost/grid: a row- and column-virtualised grid with selection, keyboard navigation,
 // resizing, copy and optional inline editing, generic over the app's values and columns.
-export { DataGrid } from "./DataGrid";
+export { ColumnPicker } from "./ColumnPicker";
+export { DataGrid, type DataGridProps } from "./DataGrid";
 export { toTsv } from "./copy";
 export { GRID_KEYS, type GridShortcutId } from "./keys";
+export {
+  EMPTY_LAYOUT,
+  type GridLayout,
+  displayColumns,
+  freezeThrough,
+  frozenCount,
+  hideColumn,
+  moveColumn,
+  orderOf,
+  pruneLayout,
+  setWidth,
+  showAll,
+  showColumn,
+} from "./layout";
 export { KIND_CLASS, preview } from "./present";
 export {
   type Bounds,
   type CellPos,
   type GridSelection,
   type Range,
+  type SelectionRange,
   isSelected,
   navigate,
   rangeOf,
   select,
   selectAll,
   selectRow,
+  sourceRange,
 } from "./selection";
 export type {
   CellAdapter,

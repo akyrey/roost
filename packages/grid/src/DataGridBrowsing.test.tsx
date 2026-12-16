@@ -82,7 +82,7 @@ describe("DataGrid browsing", () => {
     fireEvent.pointerDown(screen.getByText("12"));
     expect(cell(1, 1)).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("columnheader", { name: "#" }));
-    expect(onSelectionChange).toHaveBeenLastCalledWith({ top: 0, bottom: 2, left: 0, right: 1 });
+    expect(onSelectionChange).toHaveBeenLastCalledWith({ top: 0, bottom: 2, columns: [0, 1] });
     fireEvent.keyDown(screen.getByRole("grid"), { key: "Escape" });
     expect(onSelectionChange).toHaveBeenLastCalledWith(null);
   });
@@ -102,11 +102,11 @@ describe("DataGrid browsing", () => {
     const grid = screen.getByRole("grid");
 
     fireEvent.keyDown(grid, { key: "a", ctrlKey: true });
-    expect(onSelectionChange).toHaveBeenLastCalledWith({ top: 0, bottom: 2, left: 0, right: 1 });
+    expect(onSelectionChange).toHaveBeenLastCalledWith({ top: 0, bottom: 2, columns: [0, 1] });
     fireEvent.pointerDown(cell(0, 0), { button: 0 });
     fireEvent.pointerEnter(cell(1, 1));
     fireEvent.pointerUp(cell(1, 1));
-    expect(onSelectionChange).toHaveBeenLastCalledWith({ top: 0, bottom: 1, left: 0, right: 1 });
+    expect(onSelectionChange).toHaveBeenLastCalledWith({ top: 0, bottom: 1, columns: [0, 1] });
     fireEvent.keyDown(grid, { key: "Enter" });
     expect(onActivate).toHaveBeenCalledWith({ row: 1, col: 1 });
   });

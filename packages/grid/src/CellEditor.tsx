@@ -1,12 +1,19 @@
 import { NO_TEXT_SUBSTITUTION } from "@roost/ui";
 import { useRef } from "react";
 
+import { place } from "./place";
 import type { CellPos } from "./selection";
+
+/** The editor is at least this wide, even over a narrow column. */
+const MIN_EDITOR_WIDTH = 160;
 
 export type Editing = { cell: CellPos; draft: string; error: string | null };
 
 type EditorProps = {
-  left: number;
+  /** `null` for a frozen cell. */
+  left: number | null;
+  /** The cell's display column. */
+  displayCol: number;
   width: number;
   columnName: string;
   editing: Editing;
@@ -19,6 +26,7 @@ type EditorProps = {
 /** The inline editor: Enter commits and moves down, Tab across, Escape cancels. */
 export function CellEditor({
   left,
+  displayCol,
   width,
   columnName,
   editing,
@@ -35,12 +43,13 @@ export function CellEditor({
     done.current = true;
     done.current = onFinish(commit, move);
   };
+  const at = place(left, width);
   return (
     <div
       role="gridcell"
-      aria-colindex={editing.cell.col + 2}
-      className="absolute top-0 z-10 h-full"
-      style={{ left, width: Math.max(width, 160) }}
+      aria-colindex={displayCol + 2}
+      className={`${at.className} z-10 h-full`}
+      style={at.style}
     >
       <input
         aria-label={`Edit ${columnName}`}
@@ -49,7 +58,8 @@ export function CellEditor({
         placeholder={hint}
         autoFocus
         {...NO_TEXT_SUBSTITUTION}
-        className={`h-full w-full bg-zinc-950 px-2 font-mono text-xs text-zinc-100 outline outline-1 ${editing.error ? "outline-rose-500" : "outline-sky-500"}`}
+        style={{ width: Math.max(width, MIN_EDITOR_WIDTH) }}
+        className={`absolute top-0 left-0 h-full bg-zinc-950 px-2 font-mono text-xs text-zinc-100 outline outline-1 ${editing.error ? "outline-rose-500" : "outline-sky-500"}`}
         value={editing.draft}
         onChange={(e) => {
           onChange(e.target.value);

@@ -6,7 +6,21 @@ export type GridSelection = { anchor: CellPos; focus: CellPos } | null;
 
 export type Bounds = { rows: number; cols: number; pageRows: number };
 
+/** A selected block in display positions: rows, and columns as the grid shows them. */
 export type Range = { top: number; bottom: number; left: number; right: number };
+
+/** A selected block as the app sees it: `columns` are source column indexes in display order,
+ * so hidden columns are left out and moved ones come where they are shown. */
+export type SelectionRange = { top: number; bottom: number; columns: readonly number[] };
+
+/** `range` with its display columns turned into source indexes through `display`. */
+export function sourceRange(range: Range, display: readonly number[]): SelectionRange {
+  return {
+    top: range.top,
+    bottom: range.bottom,
+    columns: display.slice(range.left, range.right + 1),
+  };
+}
 
 export function rangeOf(selection: GridSelection): Range | null {
   if (!selection) return null;

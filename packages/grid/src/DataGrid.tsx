@@ -1,29 +1,45 @@
-import { copyWithToast } from "@roost/ui";
+import { ContextMenu, type ContextMenuItem, copyWithToast } from "@roost/ui";
 import { isMac } from "@roost/shortcuts";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type KeyboardEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { Cell } from "./Cell";
 import { CellEditor, type Editing } from "./CellEditor";
+import { headerItems } from "./columnMenu";
 import { toTsv } from "./copy";
 import { HeaderCell } from "./HeaderCell";
 import { pressed } from "./keys";
+import { type GridLayout, moveColumn, setWidth } from "./layout";
 import { ROW_CLASS, rowState } from "./rowState";
 import {
   type CellPos,
   type GridSelection,
-  type Range,
+  type SelectionRange,
   isSelected,
   navigate,
   rangeOf,
   select,
   selectAll,
   selectRow,
+  sourceRange,
 } from "./selection";
 import type { CellAdapter, GridColumnBase, GridEditing, SortKey } from "./types";
-import { MIN_WIDTH, columnWidth } from "./widths";
+import { ROW_NUMBER_WIDTH, type Slot, useColumnGeometry } from "./useColumnGeometry";
+import { useLayout } from "./useLayout";
+import { columnWidth } from "./widths";
 
-type Props<V, C extends GridColumnBase> = {
+/** Cell positions handed to the app (`onFocusCell`, `onActivate`, `onFollow`, `edit`) use source
+ * column indexes, whatever the layout shows. */
+export type DataGridProps<V, C extends GridColumnBase> = {
   columns: C[];
   rows: V[][];
   /** How values and columns are shown, sized and copied. */
@@ -41,18 +57,23 @@ type Props<V, C extends GridColumnBase> = {
   onFollow?: (cell: CellPos) => void;
   /** Changing this clears the selection (a new page); defaults to `rows`. */
   resetKey?: unknown;
-  /** The selected range changed (toolbar actions use it). */
-  onSelectionChange?: (range: Range | null) => void;
+  /** The selected cells changed: rows, and source columns in display order. */
+  onSelectionChange?: (selection: SelectionRange | null) => void;
   /** Inline editing (task 7.7); without it the grid is read-only. */
   edit?: GridEditing<V>;
+  /** Column widths, order, hidden and frozen columns. Without it the grid keeps its own. */
+  layout?: GridLayout;
+  /** Every layout change (resize, move, hide, freeze), controlled or not. */
+  onLayoutChange?: (layout: GridLayout) => void;
 };
 
 const ROW_HEIGHT = 24;
-const ROW_NUMBER_WIDTH = 56;
 const OVERSCAN_ROWS = 12;
-const OVERSCAN_COLS = 4;
 
-/** Row- and column-virtualised grid with selection, keyboard navigation, resizing and copy. */
+type Menu = { x: number; y: number; label: string; items: ContextMenuItem[] };
+
+/** Row- and column-virtualised grid with selection, keyboard navigation, a column layout
+ * (resize, move, hide, freeze) and copy. */
 export function DataGrid<V, C extends GridColumnBase>({
   columns,
   rows,
@@ -66,20 +87,33 @@ export function DataGrid<V, C extends GridColumnBase>({
   resetKey,
   onSelectionChange,
   edit,
-}: Props<V, C>) {
+  layout: controlledLayout,
+  onLayoutChange,
+}: DataGridProps<V, C>) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<GridSelection>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [widths, setWidths] = useState<Record<string, number>>({});
+  const [menu, setMenu] = useState<Menu | null>(null);
+  // Stable: the menu refocuses its first item whenever this changes.
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+  }, []);
+  const [layout, updateLayout] = useLayout(controlledLayout, onLayoutChange);
+  const names = useMemo(() => columns.map((c) => c.name), [columns]);
   const reset = resetKey ?? rows;
-  // Widths follow the page, not every pending edit.
-  const autoWidths = useMemo(
-    () => columns.map((c, i) => columnWidth(c.name, rows, i, cells.widthText)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [columns, reset, cells],
-  );
-  const widthOf = (index: number) =>
-    widths[columns[index]?.name ?? ""] ?? autoWidths[index] ?? MIN_WIDTH;
+  const geometry = useColumnGeometry({
+    columns,
+    rows,
+    reset,
+    widthText: cells.widthText,
+    layout,
+    scrollRef,
+  });
+  const { display } = geometry;
+  const displayKey = display.join(",");
+  /** A display position as the app sees it. */
+  const toSource = (pos: CellPos): CellPos => ({ row: pos.row, col: display[pos.col] ?? -1 });
+
   const dragging = useRef(false);
   useEffect(() => {
     const stop = () => {
@@ -100,41 +134,29 @@ export function DataGrid<V, C extends GridColumnBase>({
     overscan: OVERSCAN_ROWS,
     scrollPaddingStart: ROW_HEIGHT,
   });
-  const colVirtualizer = useVirtualizer({
-    horizontal: true,
-    count: columns.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: widthOf,
-    overscan: OVERSCAN_COLS,
-    scrollPaddingStart: ROW_NUMBER_WIDTH,
-  });
-  useEffect(() => {
-    colVirtualizer.measure();
-  }, [widths, autoWidths, colVirtualizer]);
 
-  // A new result clears the selection.
+  // A new result, or a new column layout, clears the selection (it is in display positions).
   useEffect(() => {
     setSelection(null);
     setEditing(null);
-  }, [reset, columns]);
+  }, [reset, columns, displayKey]);
 
   const range = rangeOf(selection);
   useEffect(() => {
-    onSelectionChange?.(range);
+    onSelectionChange?.(range ? sourceRange(range, display) : null);
     // Only the range matters, not the callback identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range?.top, range?.bottom, range?.left, range?.right]);
+  }, [range?.top, range?.bottom, range?.left, range?.right, displayKey]);
   const focus = selection?.focus ?? null;
   useEffect(() => {
-    onFocusCell?.(focus);
+    onFocusCell?.(focus ? toSource(focus) : null);
     // Only the position matters, not the callback identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus?.row, focus?.col]);
+  }, [focus?.row, focus?.col, displayKey]);
 
-  const totalWidth = ROW_NUMBER_WIDTH + colVirtualizer.getTotalSize();
   const bounds = {
     rows: rows.length,
-    cols: columns.length,
+    cols: display.length,
     pageRows: Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 400) / ROW_HEIGHT) - 1),
   };
 
@@ -142,24 +164,25 @@ export function DataGrid<V, C extends GridColumnBase>({
     setSelection(next);
     if (next) {
       rowVirtualizer.scrollToIndex(next.focus.row);
-      colVirtualizer.scrollToIndex(next.focus.col);
+      geometry.scrollToColumn(next.focus.col);
     }
   };
 
   /** Starts editing a cell the way its type is edited; returns whether anything happened. */
   const startEdit = (cell: CellPos, typed?: string): boolean => {
     if (!edit || edit.mark(cell.row).deleted) return false;
-    switch (edit.kind(cell)) {
+    const source = toSource(cell);
+    switch (edit.kind(source)) {
       case "text":
       case "number":
       case "temporal":
-        setEditing({ cell, draft: typed ?? edit.initialText(cell), error: null });
+        setEditing({ cell, draft: typed ?? edit.initialText(source), error: null });
         return true;
       case "bool":
-        edit.onToggle(cell);
+        edit.onToggle(source);
         return true;
       case "long":
-        edit.onEditLong(cell);
+        edit.onEditLong(source);
         return true;
       case "binary":
       case "none":
@@ -168,41 +191,42 @@ export function DataGrid<V, C extends GridColumnBase>({
   };
 
   /** Ends editing; `move` steps the selection after a successful commit. */
-  const finishEdit = (commit: boolean, move?: { row: number; col: number }): boolean => {
+  const finishEdit = (commit: boolean, step?: { row: number; col: number }): boolean => {
     if (!editing || !edit) return true;
     if (commit) {
-      const parsed = edit.parse(editing.cell, editing.draft);
+      const parsed = edit.parse(toSource(editing.cell), editing.draft);
       if ("error" in parsed) {
         setEditing({ ...editing, error: parsed.error });
         return false;
       }
-      edit.onCommit(editing.cell, parsed.value);
+      edit.onCommit(toSource(editing.cell), parsed.value);
     }
     setEditing(null);
-    const target = move
+    const target = step
       ? {
-          row: Math.max(0, Math.min(rows.length - 1, editing.cell.row + move.row)),
-          col: Math.max(0, Math.min(columns.length - 1, editing.cell.col + move.col)),
+          row: Math.max(0, Math.min(rows.length - 1, editing.cell.row + step.row)),
+          col: Math.max(0, Math.min(display.length - 1, editing.cell.col + step.col)),
         }
       : editing.cell;
     setSelection({ anchor: target, focus: target });
     scrollRef.current?.focus();
     // Tab carries on editing in the next cell, like a spreadsheet.
     const across =
-      move !== undefined &&
-      move.col !== 0 &&
+      step !== undefined &&
+      step.col !== 0 &&
       (target.row !== editing.cell.row || target.col !== editing.cell.col);
     if (across) startEdit(target);
     return true;
   };
 
+  /** The selected cells, as the app sees them. */
   const selectedCells = (): CellPos[] => {
     if (!range) return [];
-    const cells: CellPos[] = [];
+    const picked: CellPos[] = [];
     for (let row = range.top; row <= range.bottom; row++) {
-      for (let col = range.left; col <= range.right; col++) cells.push({ row, col });
+      for (let col = range.left; col <= range.right; col++) picked.push(toSource({ row, col }));
     }
-    return cells;
+    return picked;
   };
 
   const onEditKeys = (event: KeyboardEvent<HTMLDivElement>, mod: boolean): boolean => {
@@ -222,10 +246,20 @@ export function DataGrid<V, C extends GridColumnBase>({
     if (!focus) return false;
     if (pressed(event, "grid-edit")) return startEdit(focus);
     // Typing starts editing with what was typed.
-    if (event.key.length === 1 && !mod && !event.altKey && edit.kind(focus) !== "bool") {
-      return edit.kind(focus) !== "long" && startEdit(focus, event.key);
+    const kind = edit.kind(toSource(focus));
+    if (event.key.length === 1 && !mod && !event.altKey && kind !== "bool") {
+      return kind !== "long" && startEdit(focus, event.key);
     }
     return false;
+  };
+
+  const copySelection = () => {
+    if (!range) return;
+    const count = range.bottom - range.top + 1;
+    void copyWithToast(
+      toTsv(rows, sourceRange(range, display), cells.copyText),
+      `${count} ${count === 1 ? "row" : "rows"}`,
+    );
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -242,16 +276,12 @@ export function DataGrid<V, C extends GridColumnBase>({
     }
     if (pressed(event, "grid-copy") && range) {
       event.preventDefault();
-      const count = range.bottom - range.top + 1;
-      void copyWithToast(
-        toTsv(rows, range, cells.copyText),
-        `${count} ${count === 1 ? "row" : "rows"}`,
-      );
+      copySelection();
       return;
     }
     if (event.key === "Enter" && focus) {
       event.preventDefault();
-      onActivate?.(focus);
+      onActivate?.(toSource(focus));
       return;
     }
     if (pressed(event, "grid-clear-selection")) {
@@ -264,17 +294,14 @@ export function DataGrid<V, C extends GridColumnBase>({
     move(next);
   };
 
-  const startResize = (event: PointerEvent<HTMLDivElement>, index: number) => {
+  const startResize = (event: PointerEvent<HTMLDivElement>, at: number) => {
     event.preventDefault();
     event.stopPropagation();
-    const name = columns[index]?.name ?? "";
+    const name = names[display[at] ?? -1] ?? "";
     const startX = event.clientX;
-    const startWidth = widthOf(index);
+    const startWidth = geometry.widthOf(at);
     const onMove = (e: globalThis.PointerEvent) => {
-      setWidths((current) => ({
-        ...current,
-        [name]: Math.max(MIN_WIDTH, startWidth + e.clientX - startX),
-      }));
+      updateLayout((current) => setWidth(current, name, startWidth + e.clientX - startX));
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
@@ -284,22 +311,107 @@ export function DataGrid<V, C extends GridColumnBase>({
     window.addEventListener("pointerup", onUp);
   };
 
-  const autoSize = (index: number) => {
-    const column = columns[index];
+  const autoSize = (at: number) => {
+    const source = display[at] ?? -1;
+    const column = columns[source];
     if (!column) return;
-    setWidths((current) => ({
-      ...current,
-      [column.name]: columnWidth(column.name, rows, index, cells.widthText, true),
-    }));
+    const width = columnWidth(column.name, rows, source, cells.widthText, true);
+    updateLayout((current) => setWidth(current, column.name, width));
   };
 
-  const virtualCols = colVirtualizer.getVirtualItems();
+  const header = (slot: Slot): ReactNode => {
+    const column = columns[slot.source];
+    if (!column) return null;
+    return (
+      <HeaderCell
+        key={slot.key}
+        column={column}
+        {...cells.header(column)}
+        index={slot.display}
+        left={slot.left}
+        width={slot.width}
+        sort={sort}
+        onSort={onSort}
+        onResize={startResize}
+        onAutoSize={autoSize}
+        onMenu={(name, e) => {
+          const items = headerItems({ name, names, layout, update: updateLayout });
+          setMenu({ x: e.clientX, y: e.clientY, label: `Column ${name}`, items });
+        }}
+        onDropColumn={(moved, target) => {
+          updateLayout((current) => moveColumn(current, names, moved, target));
+        }}
+      />
+    );
+  };
+
+  const cell = (slot: Slot, rowIndex: number, row: readonly V[]): ReactNode => {
+    const column = columns[slot.source];
+    const value = row[slot.source];
+    if (!column || value === undefined) return null;
+    const pos = { row: rowIndex, col: slot.display };
+    if (editing && editing.cell.row === pos.row && editing.cell.col === pos.col && edit) {
+      return (
+        <CellEditor
+          key={slot.key}
+          left={slot.left}
+          displayCol={slot.display}
+          width={slot.width}
+          columnName={column.name}
+          editing={editing}
+          hint={edit.hint(toSource(pos))}
+          onChange={(draft) => {
+            setEditing({ ...editing, draft, error: null });
+          }}
+          onFinish={finishEdit}
+        />
+      );
+    }
+    const mark = edit?.mark(rowIndex);
+    return (
+      <Cell
+        key={slot.key}
+        edited={mark?.edited.includes(column.name) ?? false}
+        original={mark?.originals[column.name]}
+        value={value}
+        cells={cells}
+        column={column}
+        colIndex={slot.display}
+        left={slot.left}
+        width={slot.width}
+        selected={isSelected(range, pos.row, pos.col)}
+        focused={focus?.row === pos.row && focus.col === pos.col}
+        onPointerDown={(extend) => {
+          dragging.current = true;
+          setSelection((current) => select(pos, extend, current));
+        }}
+        onPointerEnter={() => {
+          if (dragging.current) setSelection((current) => select(pos, true, current));
+        }}
+        onPointerUp={() => {
+          dragging.current = false;
+        }}
+        onActivate={() => {
+          if (!startEdit(pos)) onActivate?.(toSource(pos));
+        }}
+        onFollow={
+          onFollow && column.references
+            ? () => {
+                onFollow(toSource(pos));
+              }
+            : undefined
+        }
+      />
+    );
+  };
+
+  const { totalWidth, stickyWidth, frozenSlots, scrolledSlots } = geometry;
   return (
     <div
       ref={scrollRef}
       role="grid"
       aria-rowcount={rows.length + 1}
-      aria-colcount={columns.length + 1}
+      aria-colcount={display.length + 1}
       aria-multiselectable="true"
       tabIndex={0}
       onKeyDown={onKeyDown}
@@ -319,125 +431,69 @@ export function DataGrid<V, C extends GridColumnBase>({
           style={{ width: totalWidth, height: ROW_HEIGHT }}
         >
           <div
-            role="columnheader"
-            aria-colindex={1}
-            className="sticky left-0 z-30 h-full bg-zinc-800 px-2 py-1 text-right text-zinc-500"
-            style={{ width: ROW_NUMBER_WIDTH }}
-            onClick={() => {
-              setSelection(selectAll(bounds));
-            }}
+            data-frozen-group=""
+            className="left-0 z-30 flex h-full bg-zinc-800"
+            style={{ position: "sticky", width: stickyWidth }}
           >
-            #
+            <div
+              role="columnheader"
+              aria-colindex={1}
+              className="h-full shrink-0 px-2 py-1 text-right text-zinc-500"
+              style={{ width: ROW_NUMBER_WIDTH }}
+              onClick={() => {
+                setSelection(selectAll(bounds));
+              }}
+            >
+              #
+            </div>
+            {frozenSlots.map(header)}
           </div>
-          {virtualCols.map((item) => {
-            const column = columns[item.index];
-            if (!column) return null;
-            return (
-              <HeaderCell
-                key={item.key}
-                column={column}
-                {...cells.header(column)}
-                index={item.index}
-                left={ROW_NUMBER_WIDTH + item.start}
-                width={item.size}
-                sort={sort}
-                onSort={onSort}
-                onResize={startResize}
-                onAutoSize={autoSize}
-              />
-            );
-          })}
+          {scrolledSlots.map(header)}
         </div>
         {rowVirtualizer.getVirtualItems().map((rowItem) => {
           const row = rows[rowItem.index] ?? [];
-          const rowMark = edit?.mark(rowItem.index);
+          const state = rowState(edit?.mark(rowItem.index));
           return (
             <div
               key={rowItem.key}
               role="row"
               aria-rowindex={rowItem.index + 2}
-              data-state={rowState(rowMark)}
-              className={`absolute left-0 border-b border-zinc-800/80 ${ROW_CLASS[rowState(rowMark)]}`}
+              data-state={state}
+              className={`absolute left-0 border-b border-zinc-800/80 ${ROW_CLASS[state]}`}
               style={{ top: ROW_HEIGHT + rowItem.start, height: ROW_HEIGHT, width: totalWidth }}
             >
               <div
-                role="rowheader"
-                aria-colindex={1}
-                className="sticky left-0 z-10 h-full cursor-default bg-zinc-900 px-2 py-1 text-right text-zinc-600"
-                style={{ width: ROW_NUMBER_WIDTH }}
-                onPointerDown={(e) => {
-                  setSelection(selectRow(rowItem.index, columns.length, e.shiftKey, selection));
-                }}
+                data-frozen-group=""
+                className="left-0 z-10 flex h-full bg-zinc-900"
+                style={{ position: "sticky", width: stickyWidth }}
               >
-                {rowOffset + rowItem.index + 1}
+                <div
+                  role="rowheader"
+                  aria-colindex={1}
+                  className="h-full shrink-0 cursor-default px-2 py-1 text-right text-zinc-600"
+                  style={{ width: ROW_NUMBER_WIDTH }}
+                  onPointerDown={(e) => {
+                    setSelection(selectRow(rowItem.index, display.length, e.shiftKey, selection));
+                  }}
+                >
+                  {rowOffset + rowItem.index + 1}
+                </div>
+                {frozenSlots.map((slot) => cell(slot, rowItem.index, row))}
               </div>
-              {virtualCols.map((colItem) => {
-                const column = columns[colItem.index];
-                const value = row[colItem.index];
-                if (!column || value === undefined) return null;
-                const pos = { row: rowItem.index, col: colItem.index };
-                const mark = rowMark;
-                if (
-                  editing &&
-                  editing.cell.row === pos.row &&
-                  editing.cell.col === pos.col &&
-                  edit
-                ) {
-                  return (
-                    <CellEditor
-                      key={colItem.key}
-                      left={ROW_NUMBER_WIDTH + colItem.start}
-                      width={colItem.size}
-                      columnName={column.name}
-                      editing={editing}
-                      hint={edit.hint(pos)}
-                      onChange={(draft) => {
-                        setEditing({ ...editing, draft, error: null });
-                      }}
-                      onFinish={finishEdit}
-                    />
-                  );
-                }
-                return (
-                  <Cell
-                    key={colItem.key}
-                    edited={mark?.edited.includes(column.name) ?? false}
-                    original={mark?.originals[column.name]}
-                    value={value}
-                    cells={cells}
-                    column={column}
-                    colIndex={colItem.index}
-                    left={ROW_NUMBER_WIDTH + colItem.start}
-                    width={colItem.size}
-                    selected={isSelected(range, pos.row, pos.col)}
-                    focused={focus?.row === pos.row && focus.col === pos.col}
-                    onPointerDown={(extend) => {
-                      dragging.current = true;
-                      setSelection((current) => select(pos, extend, current));
-                    }}
-                    onPointerEnter={() => {
-                      if (dragging.current) setSelection((current) => select(pos, true, current));
-                    }}
-                    onPointerUp={() => {
-                      dragging.current = false;
-                    }}
-                    onActivate={() => {
-                      if (!startEdit(pos)) onActivate?.(pos);
-                    }}
-                    onFollow={
-                      onFollow && column.references
-                        ? () => {
-                            onFollow(pos);
-                          }
-                        : undefined
-                    }
-                  />
-                );
-              })}
+              {scrolledSlots.map((slot) => cell(slot, rowItem.index, row))}
             </div>
           );
         })}
       </div>
+      {menu && (
+        <ContextMenu
+          label={menu.label}
+          x={menu.x}
+          y={menu.y}
+          items={menu.items}
+          onClose={closeMenu}
+        />
+      )}
     </div>
   );
 }
