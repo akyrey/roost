@@ -2,7 +2,7 @@
 import type { SelectionRange } from "./selection";
 
 /** A field needs quoting when it holds a tab, a line break or a quote (spreadsheet rules). */
-function field(text: string | null): string {
+export function field(text: string | null): string {
   if (text === null) return "";
   return /[\t\n\r"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }

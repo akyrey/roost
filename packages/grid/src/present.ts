@@ -24,3 +24,9 @@ export const KIND_CLASS: Record<CellKind, string> = {
   array: "text-teal-200",
   text: "text-zinc-100",
 };
+
+/** A find match, and the current one. */
+export const MATCH_CLASS = {
+  current: "bg-amber-600/60",
+  match: "bg-amber-900/50",
+} as const;

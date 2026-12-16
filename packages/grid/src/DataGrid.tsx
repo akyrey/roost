@@ -13,20 +13,19 @@ import {
 } from "react";
 
 import { Cell } from "./Cell";
-import { CellEditor, type Editing } from "./CellEditor";
+import { CellEditor } from "./CellEditor";
 import { headerItems } from "./columnMenu";
 import { toTsv } from "./copy";
-import type { FindQuery } from "./find";
 import { FindBar } from "./FindBar";
+import type { DataGridProps } from "./gridProps";
+import { GridTable, ROW_HEIGHT } from "./GridTable";
 import { HeaderCell } from "./HeaderCell";
 import { pressed } from "./keys";
-import { type GridLayout, moveColumn, setWidth } from "./layout";
-import { ROW_CLASS, rowState } from "./rowState";
-import { type SelectionSummary, summarize } from "./summary";
+import { moveColumn, setWidth } from "./layout";
+import { rowState } from "./rowState";
 import {
   type CellPos,
   type GridSelection,
-  type SelectionRange,
   isSelected,
   navigate,
   rangeOf,
@@ -35,87 +34,42 @@ import {
   selectRow,
   sourceRange,
 } from "./selection";
-import type { CellAdapter, GridColumnBase, GridEditing, SortKey } from "./types";
-import { ROW_NUMBER_WIDTH, type Slot, useColumnGeometry } from "./useColumnGeometry";
-import { type FindReport, useFind } from "./useFind";
+import { navigateTransposed, transposedTsv } from "./transposed";
+import { TransposedView } from "./TransposedView";
+import type { GridColumnBase } from "./types";
+import { useCellEditing } from "./useCellEditing";
+import { type Slot, useColumnGeometry } from "./useColumnGeometry";
+import { useFind } from "./useFind";
 import { useLayout } from "./useLayout";
+import { useSelectionReports } from "./useSelectionReports";
 import { columnWidth } from "./widths";
 
-/** Cell positions handed to the app (`onFocusCell`, `onActivate`, `onFollow`, `edit`) use source
- * column indexes, whatever the layout shows. */
-export type DataGridProps<V, C extends GridColumnBase> = {
-  columns: C[];
-  rows: V[][];
-  /** How values and columns are shown, sized and copied. */
-  cells: CellAdapter<V, C>;
-  /** Row numbers start after this many rows (the page offset). */
-  rowOffset?: number;
-  /** Server-side sort shown in the headers; clicking a header calls `onSort`. */
-  sort?: SortKey[];
-  onSort?: (column: string, additive: boolean) => void;
-  /** The focused cell changed (the cell viewer follows it). */
-  onFocusCell?: (cell: CellPos | null) => void;
-  /** Enter or double-click on a cell. */
-  onActivate?: (cell: CellPos) => void;
-  /** The link in a foreign key cell. */
-  onFollow?: (cell: CellPos) => void;
-  /** Changing this clears the selection (a new page); defaults to `rows`. */
-  resetKey?: unknown;
-  /** The selected cells changed: rows, and source columns in display order. */
-  onSelectionChange?: (selection: SelectionRange | null) => void;
-  /** The selection's count (and sum, average, minimum and maximum when every value is a
-   * number, read through `cells.numeric`); `null` for one cell or none. */
-  onSelectionSummary?: (summary: SelectionSummary | null) => void;
-  /** Inline editing (task 7.7); without it the grid is read-only. */
-  edit?: GridEditing<V>;
-  /** Sets the find bar's query from outside; the bar opens with it whenever it changes. ⌘F
-   * opens the bar while the grid has focus. */
-  find?: FindQuery;
-  /** The find bar's match count, the current match's index and a regex error. */
-  onFindResult?: (result: FindReport) => void;
-  /** Column widths, order, hidden and frozen columns. Without it the grid keeps its own. */
-  layout?: GridLayout;
-  /** Every layout change (resize, move, hide, freeze), controlled or not. */
-  onLayoutChange?: (layout: GridLayout) => void;
-};
+export type { DataGridProps } from "./gridProps";
 
-const ROW_HEIGHT = 24;
 const OVERSCAN_ROWS = 12;
 
 type Menu = { x: number; y: number; label: string; items: ContextMenuItem[] };
 
+const plural = (count: number, noun: string) => `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
+
 /** Row- and column-virtualised grid with selection, keyboard navigation, a column layout
- * (resize, move, hide, freeze) and copy. */
-export function DataGrid<V, C extends GridColumnBase>({
-  columns,
-  rows,
-  cells,
-  rowOffset = 0,
-  sort = [],
-  onSort,
-  onFocusCell,
-  onActivate,
-  onFollow,
-  resetKey,
-  onSelectionChange,
-  onSelectionSummary,
-  edit,
-  layout: controlledLayout,
-  onLayoutChange,
-  find,
-  onFindResult,
-}: DataGridProps<V, C>) {
+ * (resize, move, hide, freeze), find, a transposed view and copy. */
+export function DataGrid<V, C extends GridColumnBase>(props: DataGridProps<V, C>) {
+  const { columns, rows, cells, rowOffset = 0, sort = [], onSort, onActivate, onFollow } = props;
+  const { edit } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<GridSelection>(null);
-  const [editing, setEditing] = useState<Editing | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   // Stable: the menu refocuses its first item whenever this changes.
   const closeMenu = useCallback(() => {
     setMenu(null);
   }, []);
-  const [layout, updateLayout] = useLayout(controlledLayout, onLayoutChange);
+  const [ownTransposed, setOwnTransposed] = useState(false);
+  const transposed = props.transposed ?? ownTransposed;
+  const [layout, updateLayout] = useLayout(props.layout, props.onLayoutChange);
   const names = useMemo(() => columns.map((c) => c.name), [columns]);
-  const reset = resetKey ?? rows;
+  const reset = props.resetKey ?? rows;
   const geometry = useColumnGeometry({
     columns,
     rows,
@@ -150,31 +104,45 @@ export function DataGrid<V, C extends GridColumnBase>({
     scrollPaddingStart: ROW_HEIGHT,
   });
 
+  const range = rangeOf(selection);
+  const focus = selection?.focus ?? null;
+  const focusGrid = () => {
+    (transposed ? listRef : scrollRef).current?.focus();
+  };
+  const editor = useCellEditing({
+    edit,
+    size: { rows: rows.length, cols: display.length },
+    toSource,
+    range,
+    focus,
+    setSelection,
+    focusGrid,
+  });
+
   // A new result, or a new column layout, clears the selection (it is in display positions).
   useEffect(() => {
     setSelection(null);
-    setEditing(null);
+    editor.cancel();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reset, columns, displayKey]);
 
-  const range = rangeOf(selection);
+  useSelectionReports({ props, range, focus, display, displayKey, toSource });
+
+  // The view in use takes focus when it changes (not on mount).
+  const shownView = useRef(transposed);
   useEffect(() => {
-    onSelectionChange?.(range ? sourceRange(range, display) : null);
-    // Only the range matters, not the callback identity.
+    if (shownView.current === transposed) return;
+    shownView.current = transposed;
+    focusGrid();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range?.top, range?.bottom, range?.left, range?.right, displayKey]);
-  // Also after an edit changes a selected value.
-  useEffect(() => {
-    if (!onSelectionSummary) return;
-    onSelectionSummary(summarize(rows, range ? sourceRange(range, display) : null, cells));
-    // Only the range and the values matter, not the callback identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range?.top, range?.bottom, range?.left, range?.right, displayKey, rows, cells]);
-  const focus = selection?.focus ?? null;
-  useEffect(() => {
-    onFocusCell?.(focus ? toSource(focus) : null);
-    // Only the position matters, not the callback identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus?.row, focus?.col, displayKey]);
+  }, [transposed]);
+
+  const setTransposed = (next: boolean) => {
+    // The list shows one row: keep only the focused cell.
+    if (next && focus) setSelection({ anchor: focus, focus });
+    if (props.transposed === undefined) setOwnTransposed(next);
+    props.onTransposedChange?.(next);
+  };
 
   const bounds = {
     rows: rows.length,
@@ -184,7 +152,7 @@ export function DataGrid<V, C extends GridColumnBase>({
 
   const move = (next: GridSelection) => {
     setSelection(next);
-    if (next) {
+    if (next && !transposed) {
       rowVirtualizer.scrollToIndex(next.focus.row);
       geometry.scrollToColumn(next.focus.col);
     }
@@ -194,132 +162,54 @@ export function DataGrid<V, C extends GridColumnBase>({
     rows,
     display,
     copyText: cells.copyText,
-    outside: find,
-    onFindResult,
+    outside: props.find,
+    onFindResult: props.onFindResult,
     goTo: (pos) => {
       move({ anchor: pos, focus: pos });
     },
   });
 
-  /** Starts editing a cell the way its type is edited; returns whether anything happened. */
-  const startEdit = (cell: CellPos, typed?: string): boolean => {
-    if (!edit || edit.mark(cell.row).deleted) return false;
-    const source = toSource(cell);
-    switch (edit.kind(source)) {
-      case "text":
-      case "number":
-      case "temporal":
-        setEditing({ cell, draft: typed ?? edit.initialText(source), error: null });
-        return true;
-      case "bool":
-        edit.onToggle(source);
-        return true;
-      case "long":
-        edit.onEditLong(source);
-        return true;
-      case "binary":
-      case "none":
-        return false;
+  const copySelection = () => {
+    if (!range) return;
+    const picked = sourceRange(range, display);
+    if (transposed) {
+      const row = rows[range.top] ?? [];
+      const text = transposedTsv(row, names, picked.columns, cells.copyText);
+      void copyWithToast(text, plural(picked.columns.length, "field"));
+      return;
     }
+    const count = range.bottom - range.top + 1;
+    void copyWithToast(toTsv(rows, picked, cells.copyText), plural(count, "row"));
   };
 
-  /** Ends editing; `move` steps the selection after a successful commit. */
-  const finishEdit = (commit: boolean, step?: { row: number; col: number }): boolean => {
-    if (!editing || !edit) return true;
-    if (commit) {
-      const parsed = edit.parse(toSource(editing.cell), editing.draft);
-      if ("error" in parsed) {
-        setEditing({ ...editing, error: parsed.error });
-        return false;
-      }
-      edit.onCommit(toSource(editing.cell), parsed.value);
-    }
-    setEditing(null);
-    const target = step
-      ? {
-          row: Math.max(0, Math.min(rows.length - 1, editing.cell.row + step.row)),
-          col: Math.max(0, Math.min(display.length - 1, editing.cell.col + step.col)),
-        }
-      : editing.cell;
-    setSelection({ anchor: target, focus: target });
-    scrollRef.current?.focus();
-    // Tab carries on editing in the next cell, like a spreadsheet.
-    const across =
-      step !== undefined &&
-      step.col !== 0 &&
-      (target.row !== editing.cell.row || target.col !== editing.cell.col);
-    if (across) startEdit(target);
-    return true;
-  };
-
-  /** The selected cells, as the app sees them. */
-  const selectedCells = (): CellPos[] => {
-    if (!range) return [];
-    const picked: CellPos[] = [];
-    for (let row = range.top; row <= range.bottom; row++) {
-      for (let col = range.left; col <= range.right; col++) picked.push(toSource({ row, col }));
-    }
-    return picked;
-  };
-
-  const onEditKeys = (event: KeyboardEvent<HTMLDivElement>, mod: boolean): boolean => {
-    if (!edit || !range) return false;
-    if (pressed(event, "grid-set-null")) {
-      edit.onSetNull(selectedCells());
+  /** Keys both views share; returns whether the key was handled. */
+  const onCommonKey = (event: KeyboardEvent<HTMLDivElement>): boolean => {
+    if (pressed(event, "grid-find")) {
+      finder.show();
       return true;
     }
-    if (pressed(event, "grid-delete-rows")) {
-      const selectedRows = Array.from(
-        { length: range.bottom - range.top + 1 },
-        (_, i) => range.top + i,
-      );
-      edit.onDeleteRows(selectedRows);
+    if (pressed(event, "grid-copy") && range) {
+      copySelection();
       return true;
     }
-    if (!focus) return false;
-    if (pressed(event, "grid-edit")) return startEdit(focus);
-    // Typing starts editing with what was typed.
-    const kind = edit.kind(toSource(focus));
-    if (event.key.length === 1 && !mod && !event.altKey && kind !== "bool") {
-      return kind !== "long" && startEdit(focus, event.key);
+    if (event.key === "Enter" && focus) {
+      onActivate?.(toSource(focus));
+      return true;
     }
     return false;
   };
 
-  const copySelection = () => {
-    if (!range) return;
-    const count = range.bottom - range.top + 1;
-    void copyWithToast(
-      toTsv(rows, sourceRange(range, display), cells.copyText),
-      `${count} ${count === 1 ? "row" : "rows"}`,
-    );
-  };
-
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (editing) return;
+    if (editor.editing) return;
     const mod = isMac() ? event.metaKey : event.ctrlKey;
-    if (pressed(event, "grid-find")) {
-      event.preventDefault();
-      finder.show();
-      return;
-    }
-    if (onEditKeys(event, mod)) {
+    // Editing keys first: Enter starts editing an editable cell before it activates one.
+    if (editor.onKey(event, mod) || onCommonKey(event)) {
       event.preventDefault();
       return;
     }
     if (pressed(event, "grid-select-all")) {
       event.preventDefault();
       setSelection(selectAll(bounds));
-      return;
-    }
-    if (pressed(event, "grid-copy") && range) {
-      event.preventDefault();
-      copySelection();
-      return;
-    }
-    if (event.key === "Enter" && focus) {
-      event.preventDefault();
-      onActivate?.(toSource(focus));
       return;
     }
     if (pressed(event, "grid-clear-selection")) {
@@ -330,6 +220,28 @@ export function DataGrid<V, C extends GridColumnBase>({
     if (next === undefined) return;
     event.preventDefault();
     move(next);
+  };
+
+  const onTransposedKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const mod = isMac() ? event.metaKey : event.ctrlKey;
+    const row = focus?.row ?? 0;
+    if (onCommonKey(event)) {
+      event.preventDefault();
+    } else if (pressed(event, "grid-select-all")) {
+      event.preventDefault();
+      if (display.length > 0) {
+        setSelection({ anchor: { row, col: 0 }, focus: { row, col: display.length - 1 } });
+      }
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      setTransposed(false);
+    } else {
+      const input = { key: event.key, shiftKey: event.shiftKey, mod };
+      const next = navigateTransposed(selection, input, bounds);
+      if (next === undefined) return;
+      event.preventDefault();
+      setSelection(next);
+    }
   };
 
   const startResize = (event: PointerEvent<HTMLDivElement>, at: number) => {
@@ -383,11 +295,12 @@ export function DataGrid<V, C extends GridColumnBase>({
     );
   };
 
-  const cell = (slot: Slot, rowIndex: number, row: readonly V[]): ReactNode => {
+  const cell = (slot: Slot, rowIndex: number): ReactNode => {
     const column = columns[slot.source];
-    const value = row[slot.source];
+    const value = rows[rowIndex]?.[slot.source];
     if (!column || value === undefined) return null;
     const pos = { row: rowIndex, col: slot.display };
+    const { editing } = editor;
     if (editing && editing.cell.row === pos.row && editing.cell.col === pos.col && edit) {
       return (
         <CellEditor
@@ -398,10 +311,8 @@ export function DataGrid<V, C extends GridColumnBase>({
           columnName={column.name}
           editing={editing}
           hint={edit.hint(toSource(pos))}
-          onChange={(draft) => {
-            setEditing({ ...editing, draft, error: null });
-          }}
-          onFinish={finishEdit}
+          onChange={editor.setDraft}
+          onFinish={editor.finish}
         />
       );
     }
@@ -431,7 +342,7 @@ export function DataGrid<V, C extends GridColumnBase>({
           dragging.current = false;
         }}
         onActivate={() => {
-          if (!startEdit(pos)) onActivate?.(toSource(pos));
+          if (!editor.start(pos)) onActivate?.(toSource(pos));
         }}
         onFollow={
           onFollow && column.references
@@ -444,103 +355,80 @@ export function DataGrid<V, C extends GridColumnBase>({
     );
   };
 
-  const { totalWidth, stickyWidth, frozenSlots, scrolledSlots } = geometry;
+  const shownRow = Math.min(focus?.row ?? 0, Math.max(rows.length - 1, 0));
   return (
     <div className="relative h-full">
-      <div
-        ref={scrollRef}
-        role="grid"
-        aria-rowcount={rows.length + 1}
-        aria-colcount={display.length + 1}
-        aria-multiselectable="true"
-        tabIndex={0}
-        onKeyDown={onKeyDown}
-        className="relative h-full overflow-auto font-mono text-xs outline-none focus-visible:ring-1 focus-visible:ring-sky-600"
-      >
-        <div
-          style={{
-            width: totalWidth,
-            height: rowVirtualizer.getTotalSize() + ROW_HEIGHT,
-            position: "relative",
+      {transposed ? (
+        <TransposedView
+          listRef={listRef}
+          columns={columns}
+          row={rows[shownRow] ?? []}
+          rowIndex={shownRow}
+          rowCount={rows.length}
+          rowOffset={rowOffset}
+          display={display}
+          cells={cells}
+          range={range}
+          focusCol={focus?.col ?? null}
+          matchAt={(col) => finder.matchAt({ row: shownRow, col })}
+          onKeyDown={onTransposedKey}
+          onPick={(col, extend) => {
+            setSelection((current) => select({ row: shownRow, col }, extend, current));
           }}
+          onActivate={(col) => {
+            onActivate?.(toSource({ row: shownRow, col }));
+          }}
+          onRow={(row) => {
+            const pos = { row, col: focus?.col ?? 0 };
+            setSelection({ anchor: pos, focus: pos });
+          }}
+          onBack={() => {
+            setTransposed(false);
+          }}
+        />
+      ) : (
+        <div
+          ref={scrollRef}
+          role="grid"
+          aria-rowcount={rows.length + 1}
+          aria-colcount={display.length + 1}
+          aria-multiselectable="true"
+          tabIndex={0}
+          onKeyDown={onKeyDown}
+          className="relative h-full overflow-auto font-mono text-xs outline-none focus-visible:ring-1 focus-visible:ring-sky-600"
         >
-          <div
-            role="row"
-            aria-rowindex={1}
-            className="sticky top-0 z-20 border-b border-zinc-700 bg-zinc-800"
-            style={{ width: totalWidth, height: ROW_HEIGHT }}
-          >
-            <div
-              data-frozen-group=""
-              className="left-0 z-30 flex h-full bg-zinc-800"
-              style={{ position: "sticky", width: stickyWidth }}
-            >
-              <div
-                role="columnheader"
-                aria-colindex={1}
-                className="h-full shrink-0 px-2 py-1 text-right text-zinc-500"
-                style={{ width: ROW_NUMBER_WIDTH }}
-                onClick={() => {
-                  setSelection(selectAll(bounds));
-                }}
-              >
-                #
-              </div>
-              {frozenSlots.map(header)}
-            </div>
-            {scrolledSlots.map(header)}
-          </div>
-          {rowVirtualizer.getVirtualItems().map((rowItem) => {
-            const row = rows[rowItem.index] ?? [];
-            const state = rowState(edit?.mark(rowItem.index));
-            return (
-              <div
-                key={rowItem.key}
-                role="row"
-                aria-rowindex={rowItem.index + 2}
-                data-state={state}
-                className={`absolute left-0 border-b border-zinc-800/80 ${ROW_CLASS[state]}`}
-                style={{ top: ROW_HEIGHT + rowItem.start, height: ROW_HEIGHT, width: totalWidth }}
-              >
-                <div
-                  data-frozen-group=""
-                  className="left-0 z-10 flex h-full bg-zinc-900"
-                  style={{ position: "sticky", width: stickyWidth }}
-                >
-                  <div
-                    role="rowheader"
-                    aria-colindex={1}
-                    className="h-full shrink-0 cursor-default px-2 py-1 text-right text-zinc-600"
-                    style={{ width: ROW_NUMBER_WIDTH }}
-                    onPointerDown={(e) => {
-                      setSelection(selectRow(rowItem.index, display.length, e.shiftKey, selection));
-                    }}
-                  >
-                    {rowOffset + rowItem.index + 1}
-                  </div>
-                  {frozenSlots.map((slot) => cell(slot, rowItem.index, row))}
-                </div>
-                {scrolledSlots.map((slot) => cell(slot, rowItem.index, row))}
-              </div>
-            );
-          })}
-        </div>
-        {menu && (
-          <ContextMenu
-            label={menu.label}
-            x={menu.x}
-            y={menu.y}
-            items={menu.items}
-            onClose={closeMenu}
+          <GridTable
+            geometry={geometry}
+            rowItems={rowVirtualizer.getVirtualItems()}
+            bodyHeight={rowVirtualizer.getTotalSize()}
+            rowOffset={rowOffset}
+            rowState={(row) => rowState(edit?.mark(row))}
+            header={header}
+            cell={cell}
+            onSelectAll={() => {
+              setSelection(selectAll(bounds));
+            }}
+            onRowHeader={(row, extend) => {
+              setSelection(selectRow(row, display.length, extend, selection));
+            }}
           />
-        )}
-      </div>
+        </div>
+      )}
+      {menu && (
+        <ContextMenu
+          label={menu.label}
+          x={menu.x}
+          y={menu.y}
+          items={menu.items}
+          onClose={closeMenu}
+        />
+      )}
       {finder.open && (
         <FindBar
           find={finder}
           onClose={() => {
             finder.close();
-            scrollRef.current?.focus();
+            focusGrid();
           }}
         />
       )}

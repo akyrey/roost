@@ -1,5 +1,5 @@
 import { place } from "./place";
-import { KIND_CLASS } from "./present";
+import { KIND_CLASS, MATCH_CLASS } from "./present";
 import type { CellAdapter, GridColumnBase } from "./types";
 
 type CellProps<V, C extends GridColumnBase> = {
@@ -23,11 +23,6 @@ type CellProps<V, C extends GridColumnBase> = {
   onActivate: () => void;
   onFollow: (() => void) | undefined;
 };
-
-const MATCH_CLASS = {
-  current: "bg-amber-600/60",
-  match: "bg-amber-900/50",
-} as const;
 
 export function Cell<V, C extends GridColumnBase>(props: CellProps<V, C>) {
   const { value, cells, column, colIndex, left, width, selected, focused, onFollow } = props;
